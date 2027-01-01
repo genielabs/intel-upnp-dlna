@@ -2,7 +2,7 @@
   <PropertyGroup>
     <PackageId>UPnP</PackageId>
     <Title>Intel UPnP Library</Title>
-    <Version>1.2.0</Version>
+    <Version>1.2.2</Version>
     <Authors>Intel, Generoso Martello</Authors>
     <Company>Intel, G-Labs</Company>
     <Description>UPnP /DLNA library for .NET based on Intel UPnP framework.</Description>

@@ -18,6 +18,7 @@ using System;
 using System.IO;
 using System.Xml;
 using System.Net;
+using System.Net.Http;
 using System.Threading;
 using System.Reflection;
 using System.Collections;
@@ -3161,6 +3162,21 @@ namespace OpenSource.UPnP
         /// <returns>Unique Handle identifier</returns>
         public void InvokeAsync(String MethodName, UPnPArgument[] InVarArr, object Tag, UPnPService.UPnPServiceInvokeHandler InvokeCallback, UPnPService.UPnPServiceInvokeErrorHandler ErrorCallback)
         {
+            InVarArr = InVarArr ?? new UPnPArgument[0];
+            var request = BuildInvokeRequest(MethodName, InVarArr, out var dest);
+            AsyncInvokeInfo state = new AsyncInvokeInfo();
+            state.Args = InVarArr;
+            state.MethodName = MethodName;
+            state.Packet = request;
+            state.Tag = Tag;
+            state.InvokeCB = InvokeCallback;
+            state.ErrorCB = ErrorCallback;
+
+            InvocationPipeline.PipelineRequest(dest, request, state);
+        }
+
+        private HTTPMessage BuildInvokeRequest(string MethodName, UPnPArgument[] InVarArr, out IPEndPoint dest)
+        {
             HTTPMessage request = new HTTPMessage();
             if (InVarArr == null)
             {
@@ -3182,7 +3198,7 @@ namespace OpenSource.UPnP
             int WebPort;
 
             SSDP.ParseURL(__controlurl, out WebIP, out WebPort, out sName);
-            IPEndPoint dest = new IPEndPoint(IPAddress.Parse(WebIP), WebPort);
+            dest = new IPEndPoint(IPAddress.Parse(WebIP), WebPort);
 
             request.Directive = "POST";
             request.DirectiveObj = sName;
@@ -3222,16 +3238,54 @@ namespace OpenSource.UPnP
 
 
             request.BodyBuffer = wbuf;
-            AsyncInvokeInfo state = new AsyncInvokeInfo();
-            state.Args = InVarArr;
-            state.MethodName = MethodName;
-            state.Packet = request;
-            state.Tag = Tag;
-            state.InvokeCB = InvokeCallback;
-            state.ErrorCB = ErrorCallback;
-
-            InvocationPipeline.PipelineRequest(dest, request, state);
+            return request;
         }
+
+        // A timed action must not close a shared pipeline or leave a pending callback
+        // holding the caller's arguments. Buffer the response before decoding SOAP.
+        private static readonly HttpClient TimedClient = new HttpClient(new HttpClientHandler
+        {
+            AllowAutoRedirect = false, UseCookies = false, UseProxy = false
+        }) { Timeout = System.Threading.Timeout.InfiniteTimeSpan };
+
+        /// <summary>Invoke an action with a finite HTTP deadline. Timeout does not imply the device rejected it.</summary>
+        public object InvokeSync(string methodName, UPnPArgument[] arguments, int timeoutMilliseconds)
+        {
+            if (timeoutMilliseconds <= 0) throw new ArgumentOutOfRangeException(nameof(timeoutMilliseconds));
+            var args = arguments ?? new UPnPArgument[0];
+            var packet = BuildInvokeRequest(methodName, args, out var destination);
+            using (var deadline = new CancellationTokenSource(timeoutMilliseconds))
+            using (var request = new HttpRequestMessage(HttpMethod.Post, "http://" + destination + packet.DirectiveObj))
+            {
+                request.Content = new ByteArrayContent(packet.BodyBuffer);
+                request.Content.Headers.TryAddWithoutValidation("Content-Type", packet.GetTag("Content-Type"));
+                request.Headers.TryAddWithoutValidation("SOAPAction", packet.GetTag("SoapAction"));
+                try
+                {
+                    using (var response = TimedClient.SendAsync(request, HttpCompletionOption.ResponseContentRead,
+                        deadline.Token).GetAwaiter().GetResult())
+                    {
+                        var message = new HTTPMessage {
+                            StatusCode = (int)response.StatusCode, StatusData = response.ReasonPhrase,
+                            BodyBuffer = response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+                        };
+                        object result = null;
+                        var state = new AsyncInvokeInfo {
+                            Args = args, MethodName = methodName, Packet = packet,
+                            InvokeCB = (sender, name, values, value, tag) => result = value,
+                            ErrorCB = (sender, name, values, error, tag) => throw error
+                        };
+                        HandleInvokeRequest(null, message, state);
+                        return result;
+                    }
+                }
+                catch (OperationCanceledException ex) when (deadline.IsCancellationRequested)
+                {
+                    throw new TimeoutException("UPnP action timed out: " + methodName, ex);
+                }
+            }
+        }
+
 
         /// <summary>
         /// Invokes a Method on this Service

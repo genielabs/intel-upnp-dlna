@@ -6,6 +6,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UPnP", "UPnP\UPnP.csproj", 
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Test.UPnP", "Test.UPnP\Test.UPnP.csproj", "{B2674788-A4F4-477B-90B6-A3B6E552DBEB}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "UPnP.Tests", "UPnP.Tests\UPnP.Tests.csproj", "{BFF8A71B-0A04-485F-A466-D2862D32DC57}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -23,13 +25,21 @@ Global
 		{584ED187-8F2A-4B58-A266-85F3F212B092}.Release|x64.ActiveCfg = Release|Any CPU
 		{584ED187-8F2A-4B58-A266-85F3F212B092}.Release|x64.Build.0 = Release|Any CPU
 		{B2674788-A4F4-477B-90B6-A3B6E552DBEB}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{BFF8A71B-0A04-485F-A466-D2862D32DC57}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{B2674788-A4F4-477B-90B6-A3B6E552DBEB}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{BFF8A71B-0A04-485F-A466-D2862D32DC57}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{B2674788-A4F4-477B-90B6-A3B6E552DBEB}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{BFF8A71B-0A04-485F-A466-D2862D32DC57}.Debug|x64.ActiveCfg = Debug|Any CPU
 		{B2674788-A4F4-477B-90B6-A3B6E552DBEB}.Debug|x64.Build.0 = Debug|Any CPU
+		{BFF8A71B-0A04-485F-A466-D2862D32DC57}.Debug|x64.Build.0 = Debug|Any CPU
 		{B2674788-A4F4-477B-90B6-A3B6E552DBEB}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{BFF8A71B-0A04-485F-A466-D2862D32DC57}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{B2674788-A4F4-477B-90B6-A3B6E552DBEB}.Release|Any CPU.Build.0 = Release|Any CPU
+		{BFF8A71B-0A04-485F-A466-D2862D32DC57}.Release|Any CPU.Build.0 = Release|Any CPU
 		{B2674788-A4F4-477B-90B6-A3B6E552DBEB}.Release|x64.ActiveCfg = Release|Any CPU
+		{BFF8A71B-0A04-485F-A466-D2862D32DC57}.Release|x64.ActiveCfg = Release|Any CPU
 		{B2674788-A4F4-477B-90B6-A3B6E552DBEB}.Release|x64.Build.0 = Release|Any CPU
+		{BFF8A71B-0A04-485F-A466-D2862D32DC57}.Release|x64.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
