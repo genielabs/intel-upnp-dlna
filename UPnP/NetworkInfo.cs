@@ -73,7 +73,7 @@ namespace OpenSource.UPnP
 
         private LifeTimeMonitor InterfacePoller = new LifeTimeMonitor();
         //private String HostName;
-        private ArrayList AddressTable = new ArrayList();
+        private volatile ArrayList AddressTable;
 
 
         /// <summary>
@@ -94,37 +94,7 @@ namespace OpenSource.UPnP
 
             InterfacePoller.OnExpired += new LifeTimeMonitor.LifeTimeHandler(PollInterface);
 
-            NetworkInterface[] interfaces = NetworkInterface.GetAllNetworkInterfaces();
-            foreach (NetworkInterface i in interfaces)
-            {
-#if NET6_0_OR_GREATER
-                if (/*i.IsReceiveOnly == false &&*/ i.OperationalStatus == OperationalStatus.Up && i.SupportsMulticast == true)
-#else
-                if (i.IsReceiveOnly == false && i.OperationalStatus == OperationalStatus.Up && i.SupportsMulticast == true)
-#endif
-                {
-                    IPInterfaceProperties i2 = i.GetIPProperties();
-                    foreach (UnicastIPAddressInformation i3 in i2.UnicastAddresses)
-                    {
-                        if (!AddressTable.Contains(i3.Address) && !i3.Address.Equals(IPAddress.IPv6Loopback))
-                        {
-                            AddressTable.Add(i3.Address);
-                        }
-                    }
-                }
-
-            }
-
-            /*
-            HostName = Dns.GetHostName();
-            IPHostEntry HostInfo = Dns.GetHostEntry(HostName);
-            AddressTable = new ArrayList(HostInfo.AddressList);
-            */
-
-            if (!AddressTable.Contains(IPAddress.Loopback))
-            {
-                AddressTable.Add(IPAddress.Loopback);
-            }
+            AddressTable = ReadLocalAddresses();
 
             if (onNewInterfaceSink != null)
             {
@@ -138,8 +108,35 @@ namespace OpenSource.UPnP
             InterfacePoller.Add(this, NetworkInfo.NetworkPollSeconds);
         }
 
+        internal static ArrayList ReadLocalAddresses()
+        {
+            var addresses = new ArrayList();
+            NetworkInterface[] interfaces = NetworkInterface.GetAllNetworkInterfaces();
+            foreach (NetworkInterface i in interfaces)
+            {
+#if NET6_0_OR_GREATER
+                if (i.OperationalStatus == OperationalStatus.Up && i.SupportsMulticast == true)
+#else
+                if (i.IsReceiveOnly == false && i.OperationalStatus == OperationalStatus.Up && i.SupportsMulticast == true)
+#endif
+                {
+                    IPInterfaceProperties i2 = i.GetIPProperties();
+                    foreach (UnicastIPAddressInformation i3 in i2.UnicastAddresses)
+                    {
+                        if (!addresses.Contains(i3.Address) && !i3.Address.Equals(IPAddress.IPv6Loopback))
+                        {
+                            addresses.Add(i3.Address);
+                        }
+                    }
+                }
+
+            }
+            if (!addresses.Contains(IPAddress.Loopback)) addresses.Add(IPAddress.Loopback);
+            return addresses;
+        }
+
         /// <summary>
-        /// Retreve all IP addresses present on the local host.
+        /// Retrieve all IP addresses present on the local host.
         /// </summary>
         /// <returns>List of IP addresses present on the local host.</returns>
         public IPAddress[] GetLocalAddresses()
@@ -148,40 +145,15 @@ namespace OpenSource.UPnP
         }
 
         /// <summary>
-        /// Calledn every second to check for interface changes.
+        /// Periodically checks for local interface changes.
         /// </summary>
         private void PollInterface(LifeTimeMonitor sender, Object obj)
         {
             try
             {
-                ArrayList CurrentAddressTable = new ArrayList();
-                NetworkInterface[] interfaces = NetworkInterface.GetAllNetworkInterfaces();
-                foreach (NetworkInterface i in interfaces)
-                {
-                    if (i.IsReceiveOnly == false && i.OperationalStatus == OperationalStatus.Up && i.SupportsMulticast == true)
-                    {
-                        IPInterfaceProperties i2 = i.GetIPProperties();
-                        foreach (UnicastIPAddressInformation i3 in i2.UnicastAddresses)
-                        {
-                            if (!CurrentAddressTable.Contains(i3.Address) && !i3.Address.Equals(IPAddress.IPv6Loopback))
-                            {
-                                CurrentAddressTable.Add(i3.Address);
-                            }
-                        }
-                    }
-                }
-
-                /*
-                IPHostEntry HostInfo = Dns.GetHostEntry(HostName);
-                ArrayList CurrentAddressTable = new ArrayList(HostInfo.AddressList);
-                */
-
-                ArrayList OldAddressTable = AddressTable;
+                var CurrentAddressTable = ReadLocalAddresses();
+                var OldAddressTable = AddressTable;
                 AddressTable = CurrentAddressTable;
-                if (!AddressTable.Contains(IPAddress.Loopback))
-                {
-                    AddressTable.Add(IPAddress.Loopback);
-                }
 
                 foreach (IPAddress addr in CurrentAddressTable)
                 {

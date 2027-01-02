@@ -146,7 +146,8 @@ namespace OpenSource.Utilities
 
         public void Fire(object[] args)
         {
-            object[] ObjectRefs = (object[])EventList.ToArray(typeof(object));
+            object[] ObjectRefs;
+            lock (EventLock) ObjectRefs = EventList.ToArray();
 
             foreach (object[] ObjectRef in ObjectRefs)
             {

@@ -853,6 +853,7 @@ namespace OpenSource.UPnP
                 {
                     this.ManualIPEndPoint = Manual;
                     this.ManualNewDeviceInterface(Manual.Address, Manual.Port);
+                    SSDPServer.StartAdvertising();
                     Advertise();
                 }
                 else
@@ -902,6 +903,7 @@ namespace OpenSource.UPnP
                 {
                     NetInfo = new NetworkInfo(NewDeviceInterface);
                     NetInfo.OnInterfaceDisabled += DisabledInterface;
+                    SSDPServer.StartAdvertising();
                     Advertise();
                 }
                 else
@@ -924,8 +926,11 @@ namespace OpenSource.UPnP
             {
                 if (IsRoot == true)
                 {
+                    SSDPServer?.StopAdvertising();
                     if (NetInfo != null)
                     {
+                        NetInfo.OnNewInterface -= NewDeviceInterface;
+                        NetInfo.OnInterfaceDisabled -= DisabledInterface;
                         IPAddress[] ips = NetInfo.GetLocalAddresses();
                         for (int x = 0; x < ips.Length; ++x)
                             SendBye(ips[x]);

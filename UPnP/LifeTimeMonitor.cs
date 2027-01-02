@@ -17,24 +17,26 @@ limitations under the License.
 using System;
 using System.Collections;
 using OpenSource.Utilities;
-using Intel.UPNP;
+using System.Diagnostics;
+using System.Threading;
 
 namespace OpenSource.UPnP
 {
     /// <summary>
-    /// This class keeps track of many timers as once. The users can setup one
+    /// This class keeps track of many timers at once. The users can setup one
     /// timer per object it passes in. The class will call back at the right
     /// moment with the reference to the object on which the timer was setup.
     /// </summary>
     public sealed class LifeTimeMonitor
     {
-        private SortedList MonitorList = new SortedList();
-        private object MonitorLock = new object();
-        private SafeTimer_SINGLE SafeNotifyTimer = new SafeTimer_SINGLE();
+        private readonly SortedList MonitorList = new SortedList();
+        private readonly object MonitorLock = new object();
+        private readonly Timer timer;
+        private bool dispatching;
 
         public delegate void LifeTimeHandler(LifeTimeMonitor sender, object obj);
 
-        private WeakEvent OnExpiredEvent = new WeakEvent();
+        private readonly WeakEvent OnExpiredEvent = new WeakEvent();
 
         /// <summary>
         /// Triggered when the lifetime duration passes
@@ -51,34 +53,65 @@ namespace OpenSource.UPnP
             }
         }
 
-        ~LifeTimeMonitor()
-        {
-            //SafeNotifyTimer.dispose();
-            SafeNotifyTimer = null;
-        }
-
-        /// <summary>
-        /// Instantiates a new Monitor
-        /// </summary>
         public LifeTimeMonitor()
         {
-            //OpenSource.Utilities.InstanceTracker.Add(this);
+            // Periodic users can store themselves as keys. Do not root their
+            // entire object graph through the runtime timer queue.
+            timer = new Timer(Tick, new WeakReference<LifeTimeMonitor>(this),
+                Timeout.Infinite, Timeout.Infinite);
         }
 
-        private void OnTimedEvent(SafeTimer_SINGLE sender)
+        private static void Tick(object state)
         {
-            ArrayList eventList = new ArrayList();
+            if (((WeakReference<LifeTimeMonitor>)state).TryGetTarget(out var monitor))
+                monitor.Dispatch();
+        }
+
+        // All deadlines are monotonic. Only the earliest needs a wake-up.
+        private void Schedule()
+        {
+            if (dispatching) return;
+            int delay = Timeout.Infinite;
+            if (MonitorList.Count > 0)
+            {
+                long remaining = (long)MonitorList.GetKey(0) - Stopwatch.GetTimestamp();
+                delay = (int)Math.Min(int.MaxValue,
+                    Math.Ceiling(Math.Max(0, remaining) * 1000.0 / Stopwatch.Frequency));
+            }
+            timer.Change(delay, Timeout.Infinite);
+        }
+
+        private void Dispatch()
+        {
             lock (MonitorLock)
             {
-                while (MonitorList.Count > 0 && ((DateTime)MonitorList.GetKey(0)).CompareTo(DateTime.Now.AddSeconds(0.05)) < 0)
+                if (dispatching) return;
+                dispatching = true;
+            }
+            try
+            {
+                while (true)
                 {
-                    eventList.Add(MonitorList.GetByIndex(0));
-                    MonitorList.RemoveAt(0);
+                    object key;
+                    lock (MonitorLock)
+                    {
+                        if (MonitorList.Count == 0 ||
+                            (long)MonitorList.GetKey(0) > Stopwatch.GetTimestamp()) return;
+                        key = MonitorList.GetByIndex(0);
+                        MonitorList.RemoveAt(0);
+                    }
+                    // A callback may cancel or renew another due entry.
+                    OnExpiredEvent.Fire(this, key);
                 }
             }
-            foreach (object obj in eventList)
-                OnExpiredEvent.Fire(this, obj);
-
+            finally
+            {
+                lock (MonitorLock)
+                {
+                    dispatching = false;
+                    Schedule();
+                }
+            }
         }
 
         public void Clear()
@@ -86,6 +119,7 @@ namespace OpenSource.UPnP
             lock (MonitorLock)
             {
                 MonitorList.Clear();
+                Schedule();
             }
         }
 
@@ -98,16 +132,14 @@ namespace OpenSource.UPnP
         {
             if (obj == null)
                 return false;
-            bool RetVal = false;
             lock (MonitorLock)
             {
-                if (MonitorList.ContainsValue(obj) == true)
-                {
-                    RetVal = true;
-                    MonitorList.RemoveAt(MonitorList.IndexOfValue(obj));
-                }
+                int index = MonitorList.IndexOfValue(obj);
+                if (index < 0) return false;
+                MonitorList.RemoveAt(index);
+                if (index == 0) Schedule();
+                return true;
             }
-            return RetVal;
         }
 
         public void Add(object obj, int secondTimeout)
@@ -127,27 +159,18 @@ namespace OpenSource.UPnP
         {
             if (obj == null)
                 return;
-            if (secondTimeout <= 0)
-            {
-                secondTimeout = (double)0.01;
-            }
+            if (double.IsNaN(secondTimeout) || secondTimeout > int.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(secondTimeout));
             lock (MonitorLock)
             {
-                //SafeNotifyTimer.Stop();
-                //NotifyTimer.Stop();
-                if (MonitorList.ContainsValue(obj) == true)
-                {
-                    MonitorList.RemoveAt(MonitorList.IndexOfValue(obj));
-                }
-
-                DateTime eventTriggerTime = DateTime.Now.AddSeconds(secondTimeout);
-                while (MonitorList.ContainsKey(eventTriggerTime))
-                {
-                    eventTriggerTime = eventTriggerTime.AddMilliseconds(1);
-                }
-                MonitorList.Add(eventTriggerTime, obj);
+                int index = MonitorList.IndexOfValue(obj);
+                if (index >= 0) MonitorList.RemoveAt(index);
+                long deadline = Stopwatch.GetTimestamp() +
+                    (long)Math.Ceiling(Math.Max(0.01, secondTimeout) * Stopwatch.Frequency);
+                while (MonitorList.ContainsKey(deadline)) ++deadline;
+                MonitorList.Add(deadline, obj);
+                if (index == 0 || deadline == (long)MonitorList.GetKey(0)) Schedule();
             }
-            OnTimedEvent(SafeNotifyTimer);
         }
     }
 }

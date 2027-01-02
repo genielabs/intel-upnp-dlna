@@ -22,6 +22,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 
+[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("UPnP.Tests")]
+
 namespace OpenSource.UPnP
 {
     /// <summary>
@@ -29,8 +31,6 @@ namespace OpenSource.UPnP
     /// </summary>
     public sealed class SSDP
     {
-        private NetworkInfo NetInfo;
-
         public class InvalidSearchPacketException : Exception
         {
             public InvalidSearchPacketException(String x) : base(x)
@@ -40,6 +40,7 @@ namespace OpenSource.UPnP
 
         private class SearchStruct
         {
+            public object Session;
             public string ST;
             public IPEndPoint Source;
             public IPEndPoint Local;
@@ -48,7 +49,9 @@ namespace OpenSource.UPnP
         private Random RND = new Random();
         private LifeTimeMonitor.LifeTimeHandler LifeTimeHandler;
         private LifeTimeMonitor SearchTimer = new LifeTimeMonitor();
-        private static Random RandomGenerator = new Random();
+        private readonly object scheduleLock = new object();
+        private object session = new object();
+        private bool disposed;
 
         public delegate void PacketHandler(IPEndPoint source, HTTPMessage Packet);
 
@@ -86,9 +89,10 @@ namespace OpenSource.UPnP
         /// <summary>
         /// Constructs a new SSDP Server
         /// </summary>
-        /// <param name="LocalEP">The EndPoint which this will bind to</param>
-        /// <param name="Expiration">The number of seconds before a Refresh will be triggered</param>
-        public SSDP(int Expiration)
+        /// <param name="Expiration">The advertised lifetime in seconds</param>
+        public SSDP(int Expiration) : this(Expiration, true) { }
+
+        internal SSDP(int Expiration, bool openSockets)
         {
             //OpenSource.Utilities.InstanceTracker.Add(this);
             LifeTimeHandler = SearchTimerSink;
@@ -98,8 +102,37 @@ namespace OpenSource.UPnP
             if (SSDP_EXPIRATION < 5)
                 SSDP_EXPIRATION = 5;
 
-            NetInfo = new NetworkInfo();
-            SetupSessions();
+            if (openSockets)
+            {
+                SetupSessions();
+            }
+        }
+
+        // Only a started root device advertises. Control points also use SSDP.
+        internal void StartAdvertising()
+        {
+            lock (scheduleLock)
+            {
+                if (disposed) return;
+                session = new object();
+                SearchTimer.Clear();
+                ScheduleRefresh();
+            }
+        }
+
+        private void ScheduleRefresh()
+        {
+            // Spread announcements over one third to one half of max-age.
+            SearchTimer.Add(session, SSDP_EXPIRATION * (2 + RND.NextDouble()) / 6);
+        }
+
+        internal void StopAdvertising()
+        {
+            lock (scheduleLock)
+            {
+                session = null;
+                SearchTimer.Clear();
+            }
         }
 
         ~SSDP()
@@ -109,6 +142,12 @@ namespace OpenSource.UPnP
 
         public void Dispose()
         {
+            lock (scheduleLock)
+            {
+                if (disposed) return;
+                disposed = true;
+                StopAdvertising();
+            }
             List<IPAddress> keys = new List<IPAddress>();
             lock (sessions.SyncRoot)
             {
@@ -165,8 +204,7 @@ namespace OpenSource.UPnP
 
         private void SetupSessions()
         {
-            IPAddress[] ips = NetInfo.GetLocalAddresses();
-            foreach (IPAddress addr in ips)
+            foreach (IPAddress addr in NetworkInfo.ReadLocalAddresses())
             {
                 if (addr.AddressFamily == AddressFamily.InterNetwork || addr.ScopeId != 0)
                 {
@@ -312,7 +350,7 @@ namespace OpenSource.UPnP
             ServiceName = HTTPMessage.UnEscapeString(NewUri.PathAndQuery);
         }
 
-        private void ProcessPacket(HTTPMessage msg, IPEndPoint src, IPEndPoint local)
+        internal void ProcessPacket(HTTPMessage msg, IPEndPoint src, IPEndPoint local)
         {
             if (OnSniffPacket != null)
                 OnSniffPacket(src, null, msg);
@@ -376,15 +414,30 @@ namespace OpenSource.UPnP
                 SearchData.ST = msg.GetTag("ST");
                 SearchData.Source = src;
                 SearchData.Local = local;
-                SearchTimer.Add(SearchData, RandomGenerator.Next(0, MaxTimer));
+                lock (scheduleLock)
+                {
+                    if (session == null) return;
+                    SearchData.Session = session;
+                    SearchTimer.Add(SearchData, RND.NextDouble() * Math.Min(MaxTimer, 5));
+                }
             }
         }
 
         private void SearchTimerSink(LifeTimeMonitor sender, object obj)
         {
-            SearchStruct SS = (SearchStruct)obj;
-            if (OnSearch != null)
-                OnSearch(SS.ST, SS.Source, SS.Local);
+            lock (scheduleLock)
+            {
+                if (session == null) return;
+                if (obj == session)
+                {
+                    ScheduleRefresh();
+                    OnRefresh?.Invoke();
+                }
+                else if (obj is SearchStruct search && search.Session == session)
+                {
+                    OnSearch?.Invoke(search.ST, search.Source, search.Local);
+                }
+            }
         }
 
         private bool ValidateSearchPacket(HTTPMessage msg)
